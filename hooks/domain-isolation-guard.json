@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "type": "command",
+        "command": "python .github/hooks/scripts/domain-isolation-check.py",
+        "windows": "python .github\\hooks\\scripts\\domain-isolation-check.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

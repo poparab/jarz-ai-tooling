@@ -1,0 +1,135 @@
+---
+name: flutter-release-ops
+description: "Use when: Flutter web release builds, POS web deploys, APK build naming, Firebase App Distribution, release metadata, or Sentry release wiring for staging and production."
+---
+
+# Flutter Release Operations
+
+## When to Use
+- Building Flutter web for staging or production
+- Deploying web artifacts to `/home/ubuntu/pos-web`
+- Building staging or production APKs
+- Publishing Shorebird Android releases and patches
+- Coordinating Firebase App Distribution releases
+- Verifying release metadata or Sentry release identifiers
+
+## Source of Truth
+- Local build wrapper: `jarz_pos/scripts/build_release.bat`
+- Shorebird wrapper: `jarz_pos/scripts/shorebird_android.ps1`
+- CI/CD mobile release workflow: `jarz_pos/.github/workflows/firebase-app-distribution.yml`
+- Release metadata generator: `jarz_pos/tool/release_metadata.dart`
+- Web deploy parity notes: `memories/repo/deployment.md`
+
+## Driving the Android Release Workflow (CI)
+
+The `Android Release` workflow (`.github/workflows/firebase-app-distribution.yml`) in repo
+`poparab/jarz_pos_mobile` is the source of truth for tester distribution. It is fully wired:
+all signing/Firebase/Shorebird/Sentry secrets are configured and it classifies, builds,
+distributes (Firebase App Distribution), and registers the Sentry release.
+
+Triggers:
+- **Auto** — a push to `main` touching `android/**`, `assets/**`, `lib/**`, `pubspec.*`,
+  `l10n.yaml`, `.env.staging`, `.env.prod`, `shorebird.yaml`, the release scripts, or
+  `tool/release_metadata.dart`. Always targets **staging**, `release_type=auto` (the
+  classifier decides `full_apk` / `shorebird_patch` / `none`).
+- **Manual** — `workflow_dispatch` for explicit environment + release type (the only way to
+  ship **production**).
+
+Dispatch + monitor with the GitHub CLI (from anywhere; `--repo` is explicit):
+```bash
+# Production full APK -> Firebase App Distribution
+gh workflow run firebase-app-distribution.yml --repo poparab/jarz_pos_mobile --ref main \
+  -f environment=production -f release_type=full_apk -f release_notes="<what changed>"
+
+# Production Dart-only OTA patch (only after a Shorebird-enabled APK is installed)
+gh workflow run firebase-app-distribution.yml --repo poparab/jarz_pos_mobile --ref main \
+  -f environment=production -f release_type=shorebird_patch \
+  -f release_version=latest -f release_notes="<what changed>"
+
+# Watch the run it just queued
+gh run list  --repo poparab/jarz_pos_mobile --workflow firebase-app-distribution.yml -L 1
+gh run watch <run-id> --repo poparab/jarz_pos_mobile --exit-status
+gh run view  <run-id> --repo poparab/jarz_pos_mobile --log-failed   # on failure
+```
+
+Inputs: `environment` (staging|production), `release_type` (full_apk|shorebird_patch),
+`release_notes` (optional, appended to metadata), `release_version` (optional Shorebird
+release to patch; defaults to `latest`). Firebase app IDs — staging
+`1:91050591321:android:d71f35bd6e626244bd1d48`, production
+`1:91050591321:android:51e8d24563ad8989bd1d48`.
+
+Before dispatching production: confirm the exact commit is pushed to `main`, classify the
+change (`scripts/classify_mobile_release.ps1`), and for a patch confirm target devices already
+run a Shorebird-enabled APK. Production is gated — do not dispatch it without explicit user
+confirmation.
+
+## Mobile Release Decision Matrix
+
+Always classify Android changes before building or distributing anything.
+
+| Change Type | Release Type | Notes |
+|---|---|---|
+| `android/**`, native/plugin/permission/signing changes | `full_apk` | Never Shorebird patch these |
+| `assets/**`, `.env.*`, `pubspec.*`, `l10n.yaml`, `shorebird.yaml` | `full_apk` | Runtime bundle or release metadata changed |
+| Dart-only UI/copy/localization fixes | `shorebird_patch` | Only after a Shorebird-enabled APK is already installed |
+| Dart-only business logic with no native impact | `shorebird_patch` | Validate in staging first |
+| Docs-only or tooling-only changes | `none` | Skip Android distribution |
+| Anything uncertain | `full_apk` | Default to safety |
+
+## Environment Matrix
+
+| Surface | Staging | Production |
+|---|---|---|
+| Web build command | `scripts\build_release.bat staging web` | `scripts\build_release.bat production web` |
+| APK build command | `scripts\build_release.bat staging apk` | `scripts\build_release.bat production apk` |
+| Shorebird release command | `scripts\shorebird_android.ps1 -Environment staging -Action release` | `scripts\shorebird_android.ps1 -Environment production -Action release` |
+| Shorebird patch command | `scripts\shorebird_android.ps1 -Environment staging -Action patch -Track staging` | `scripts\shorebird_android.ps1 -Environment production -Action patch -Track stable` |
+| ENV define | `staging` | `prod` |
+| Flavor | `staging` | `production` |
+| Env file | `.env.staging` | `.env.prod` |
+| Web deploy dir | `/home/ubuntu/pos-web/web/` | `/home/ubuntu/pos-web/web/` |
+| Web URL | `https://erpstg.orderjarz.com/pos/` | `https://erp.orderjarz.com/pos/` |
+| Android workflow trigger | push to `main` with auto classification | manual `workflow_dispatch` from `main` |
+| Distributed APK | `app-staging-release.apk` | `app-production-release.apk` |
+| Local named APK copy | `jarz-pos-staging-release.apk` | `jarz-pos-production-release.apk` |
+| Testers secret | `FIREBASE_TESTERS_STAGING` | `FIREBASE_TESTERS_PRODUCTION` |
+| Shorebird track | `staging` | `stable` |
+
+## Key Rules
+- Keep release parity through Git only: local commit -> push -> deploy/distribute.
+- Use `SHOREBIRD_TOKEN` as a Shorebird API key from the Shorebird console. Do not use `shorebird login:ci`; it has been deprecated.
+- Staging Android releases auto-classify on pushes to `main` as `full_apk`, `shorebird_patch`, or `none`.
+- Production Android releases are explicit/manual from `main`; state `full_apk` versus `shorebird_patch` before dispatching the workflow.
+- Shorebird patches require a Shorebird-enabled APK to already be installed on target devices.
+- Local APK builds are useful for validation, but they do not replace Firebase App Distribution for tester releases.
+- `/home/ubuntu/pos-web` is not a git checkout; verify parity with uploaded artifact hashes such as `sha256sum web/main.dart.js`.
+- If `docker-compose` fails with `KeyError: 'ContainerConfig'`, remove stale containers matching `name=pos-web` before rebuilding the `pos-web` service.
+- Keep `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, and `SENTRY_DIST` aligned with the target environment and generated release metadata.
+
+## Local Build Commands
+
+```powershell
+cd c:\ERPNext\jarz_pos_mobile\jarz_pos
+scripts\build_release.bat staging web
+scripts\build_release.bat staging apk
+scripts\build_release.bat production web
+scripts\build_release.bat production apk
+```
+
+`build_release.bat` applies the correct `ENV`, flavor, `.env` file, and optional Sentry dart-defines. APK builds also create a named copy in `build\app\outputs\flutter-apk\jarz-pos-<flavor>-release.apk`.
+
+## Web Deploy Pattern
+
+```powershell
+ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@<host> "rm -rf /home/ubuntu/pos-web/web && mkdir -p /home/ubuntu/pos-web/web"
+scp -o StrictHostKeyChecking=no -r -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" "c:\ERPNext\jarz_pos_mobile\jarz_pos\build\web\*" ubuntu@<host>:/home/ubuntu/pos-web/web/
+ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@<host> "cd /home/ubuntu/pos-web && docker-compose up -d --build --no-deps pos-web"
+```
+
+After upload, verify the web container rebuilt with a fresh COPY layer and compare the deployed `main.dart.js` hash with the local artifact.
+
+## Firebase App Distribution Notes
+- Full APK releases distribute through Firebase App Distribution after the Android workflow resolves `release_type=full_apk`.
+- Staging Shorebird patches publish to the `staging` track for validation.
+- Production Shorebird patches are manual and should only be published after the staging patch is verified.
+- The workflow can still fall back to a full Flutter APK build until `shorebird.yaml` and `SHOREBIRD_TOKEN` are configured.

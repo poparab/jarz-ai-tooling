@@ -1,0 +1,26 @@
+# This repo is the canonical source for the Jarz AI tooling (agents, skills,
+# prompts, hooks, templates) that ai-sync.ps1 fans out into .claude/ and Codex.
+#
+# It lives at jarz_pos_mobile/.github/ and is deliberately scoped to THAT
+# directory only. The parent jarz_pos_mobile/ folder holds live credentials —
+# ERPNext-stg.pem, ERPNext-stg.ppk, a Firebase Admin SDK service-account JSON,
+# and server-config/.env.* — so the repo root must never be moved up a level.
+
+# Never, under any circumstances
+*.pem
+*.ppk
+*.key
+*.p12
+*.jks
+*-adminsdk-*.json
+.env
+.env.*
+
+# Local noise
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*~
