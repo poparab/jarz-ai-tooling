@@ -19,6 +19,11 @@
             "type": "command",
             "command": "python \"__CLAUDE_HOOKS_DIR__/domain-isolation-check.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"__CLAUDE_HOOKS_DIR__/concurrent-edit-guard.py\"",
+            "timeout": 10
           }
         ]
       }

@@ -47,6 +47,7 @@ Use `docker-erpnext-ops` for container and bench behavior, and `flutter-release-
 
 ## Scope boundary (CRITICAL)
 - You operate on **STAGING ONLY** (`13.36.219.136`). You must **NEVER** SSH into, `docker exec` into, or otherwise mutate **production** (`13.36.132.13`). If a task asks you to deploy to or fix production, **refuse** and tell the orchestrator to route to `deploy-to-production`.
+- **Refuse to deploy a dirty worktree.** Before any build, run `git status --porcelain` in every repo you are about to deploy. If it reports anything, **STOP and report** — do not build. Several Claude chats share one checkout per repo, and `deploy_web.ps1` compiles the *working tree* while stamping `release-metadata.json` with `HEAD`, so uncommitted work ships under a commit that does not contain it and cannot be traced back. The orchestrator commits the paths, then re-invokes you. `deploy_web.ps1` now enforces this itself and throws unless `-AllowDirty` is passed; never pass `-AllowDirty` on your own initiative.
 - **Git is owned by the orchestrator, not you.** Never run `git commit`, `git push`, `git add`, `git checkout -b`, or any history-mutating git command in any repo. Pushing to `main` from a subagent trips the security layer and stalls the pipeline. Your job starts *after* code is on GitHub.
 
 ## Constraints

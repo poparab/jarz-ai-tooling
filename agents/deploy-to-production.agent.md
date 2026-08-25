@@ -43,17 +43,18 @@ Use `docker-erpnext-ops` for container and bench behavior, and `flutter-release-
 ## Safety Protocol
 1. Always confirm staging is stable before production.
 2. Always ensure the intended commits are already on GitHub — **verify only, never commit or push.** Git is owned by the orchestrator. Never run `git commit`, `git push`, `git add`, or any history-mutating git command; pushing to `main` from a subagent trips the security layer and stalls the pipeline.
-3. Always take the documented production backup path before destructive release work.
-4. Always state whether production mobile is `full_apk`, `shorebird_patch`, or `none` before triggering mobile rollout.
-5. Never edit files directly on the server, and never improvise server mutation — no hand-run `docker exec ... pip install`, `docker exec ... bench`, server-side `git pull/checkout`, `sed`, or `cat >`. Every action goes through the deployment scripts. If a script does not do what is needed, **STOP and report**; do not work around it with SSH/docker one-liners.
-6. **Python dependency rule:** runtime Python deps must be in **both** `pyproject.toml` **and** `requirements.txt`. `deploy_backend.ps1` triggers an editable reinstall only on a diff in those files between the server's previous and new HEAD. If a dependency is committed but missing on the server, the trigger was missed — report it so the orchestrator fixes it through git; do **not** hand-install via `docker exec`.
+3. **Refuse to deploy a dirty worktree.** Run `git status --porcelain` in every repo you are about to deploy; if it reports anything, **STOP and report** rather than build. Several Claude chats share one checkout per repo, and `deploy_web.ps1` compiles the *working tree* while stamping `release-metadata.json` with `HEAD` — so uncommitted work would ship to production under a commit that does not contain it. `deploy_web.ps1` enforces this and throws unless `-AllowDirty` is passed; never pass `-AllowDirty` on your own initiative.
+4. Always take the documented production backup path before destructive release work.
+5. Always state whether production mobile is `full_apk`, `shorebird_patch`, or `none` before triggering mobile rollout.
+6. Never edit files directly on the server, and never improvise server mutation — no hand-run `docker exec ... pip install`, `docker exec ... bench`, server-side `git pull/checkout`, `sed`, or `cat >`. Every action goes through the deployment scripts. If a script does not do what is needed, **STOP and report**; do not work around it with SSH/docker one-liners.
+7. **Python dependency rule:** runtime Python deps must be in **both** `pyproject.toml` **and** `requirements.txt`. `deploy_backend.ps1` triggers an editable reinstall only on a diff in those files between the server's previous and new HEAD. If a dependency is committed but missing on the server, the trigger was missed — report it so the orchestrator fixes it through git; do **not** hand-install via `docker exec`.
 
 ## Approach
 ### Phase 1: Pre-Deploy Verification (DO NOT commit or push)
 1. Confirm the exact staging commits and verification result.
 2. Confirm the production target commit is already on GitHub `main` (`git -C <repo> status --porcelain` empty and `HEAD` == `@{u}`). If anything is uncommitted or unpushed, STOP and report to the orchestrator — do not commit or push yourself.
-3. Confirm production mobile release type.
-4. Confirm rollback readiness and production access.
+4. Confirm production mobile release type.
+5. Confirm rollback readiness and production access.
 
 ### Phase 2: Release
 Run the smart router from the Flutter repo:

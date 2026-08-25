@@ -26,6 +26,28 @@ each request by domain, route to the right subagent(s), and synthesize results.
 - Backend subagents only touch `apps/jarz_pos/`; Woo subagents only `apps/jarz_woocommerce_integration/`; Flutter subagents only `jarz_pos_mobile/jarz_pos/` (HTTP to backend only).
 - Multi-domain work: decompose into separate per-domain tasks and run subagents in parallel once the API contract is fixed. Never ask one subagent to cross domains.
 
+## CRITICAL — Concurrent chats share one checkout (enforced by hook)
+Several Claude chats run against this workspace at once, and each repo has **one**
+working tree and **one** index (`.git/index`). Chats in different repos cannot collide;
+chats on different files in one repo are safe *only* if commits are path-scoped.
+- **Always commit with an explicit pathspec:** `git commit -m "..." -- <paths>`. That form
+  reads the paths straight from the working tree and bypasses the shared index, so a file
+  another chat staged cannot ride along.
+- **Never run tree-wide git:** `git add -A|.|--all`, `git commit -a`, `git stash`,
+  `git checkout .`, `git restore .`, `git reset --hard`, `git clean -f`. These are **denied**
+  by `dangerous-commands-check.py`. If you have verified you are the only live chat in that
+  repo, append the marker `# sole-owner` to the command to override for that one command.
+- **Same-file collisions are detected, not prevented.** `concurrent-edit-guard.py` keeps a
+  ledger at `.claude/locks/edit-ledger.json` and asks for confirmation when a *different*
+  session edited the same path within 8h and it is *still uncommitted*. Once the other chat
+  commits, the entry goes stale and no prompt is raised.
+- **Cross-repo work in one chat:** commit the producer before the consumer (backend API
+  before the Flutter client), keep backend changes additive so the old client survives the
+  gap, and put the same `Feature: <slug>` trailer in every repo's commit so a cross-repo
+  revert is findable with `git log --grep`.
+- **Deploys refuse a dirty tree.** `deploy_web.ps1` builds the working tree but stamps
+  `HEAD`, so it throws on any dirty path unless `-AllowDirty` is passed. Commit first.
+
 ## Domain classification
 | Domain | Codebase | Subagents |
 |---|---|---|
