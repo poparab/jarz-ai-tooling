@@ -221,23 +221,20 @@ This will:
 - Change WooCommerce Settings `base_url` to `https://demo.orderjarz.com`
 - Verify Mode of Payment accounts
 
-**19. Verify PE patch is intact** (production code may not have the patch):
+**19. Verify the WooCommerce payment-account resolution is present** (sanity check only):
 ```powershell
-cd c:\ERPNext\frappe_docker\development
-.\deploy.ps1 01_health_check.py
+ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker exec erp_backend_1 grep -c _resolve_paid_to_account /home/frappe/frappe-bench/apps/jarz_woocommerce_integration/jarz_woocommerce_integration/services/order_sync.py"
 ```
-If health check shows PE patch missing, apply it:
-```powershell
-.\deploy.ps1 03_apply_pe_patch.py
-```
-Then restart workers:
-```powershell
-ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker restart erp_scheduler_1 erp_queue-short_1 erp_queue-long_1"
-```
+Expected: a non-zero count. This is the old "PE patch" — it was folded into tracked source long ago as
+`_resolve_paid_to_account` in `jarz_woocommerce_integration/services/order_sync.py`, so every git-based
+deploy carries it inherently. There is nothing to apply by hand.
+
+If the count is `0` the server is running stale code. **Do not patch the server.** Redeploy from git via
+`@deploy-to-staging` so the app matches `main` — hand-editing app code on a server breaks environment parity.
 
 **20. (Optional) Run historical order sync** — delegate to `@historical-sync` agent if the user wants to import/re-import WC orders on the fresh staging clone.
 
-**18. Verify SSL certificate** is for staging domain:
+**21. Verify SSL certificate** is for staging domain:
 ```powershell
 & "C:\Program Files\Git\bin\bash.exe" -c 'echo | openssl s_client -connect erpstg.orderjarz.com:443 -servername erpstg.orderjarz.com 2>/dev/null | openssl x509 -noout -subject -dates 2>/dev/null'
 ```

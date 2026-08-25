@@ -93,7 +93,43 @@ Always classify Android changes before building or distributing anything.
 | Distributed APK | `app-staging-release.apk` | `app-production-release.apk` |
 | Local named APK copy | `jarz-pos-staging-release.apk` | `jarz-pos-production-release.apk` |
 | Testers secret | `FIREBASE_TESTERS_STAGING` | `FIREBASE_TESTERS_PRODUCTION` |
+| Testers group var | `FIREBASE_GROUPS_STAGING` | `FIREBASE_GROUPS_PRODUCTION` |
+| Internal download page | `https://erpstg.orderjarz.com/pos/download/` | `https://erp.orderjarz.com/pos/download/` |
 | Shorebird track | `staging` | `stable` |
+
+## Android Distribution Channels
+
+Two channels carry the same CI-built APK; never hand-build one for distribution.
+
+1. **Firebase App Distribution** (primary) — the workflow pushes every `full_apk` build to
+   the environment's app. Membership comes from two places: the `FIREBASE_TESTERS_*`
+   secrets (explicit emails) and the `FIREBASE_GROUPS_*` repository *variables* (group
+   aliases). Prefer groups: a group carries a Firebase invite link, so people self-enroll
+   instead of someone editing a GitHub secret per person. Keep internal staff on the
+   production group and QA testers on the staging group — the two Firebase app IDs already
+   keep the flavors apart.
+2. **Self-hosted download page** (fallback, no account required) — `scripts/publish_apk.ps1`
+   copies the CI artifact to the pos-web server and serves it at `/pos/download/`.
+
+```powershell
+cd c:\ERPNext\jarz_pos_mobile\jarz_pos
+powershell -ExecutionPolicy Bypass -File scripts\publish_apk.ps1 -Environment production
+powershell -ExecutionPolicy Bypass -File scripts\publish_apk.ps1 -Environment staging -PlanOnly
+```
+
+The script resolves the newest successful run that actually carries an APK artifact (a
+Shorebird patch run has none), verifies the SHA-256 end to end, renders the bilingual
+landing page from `scripts/pos-web/download-page.html`, and rebuilds the pos-web container.
+
+Two server facts to keep in mind before touching this path:
+- `pos-web/Dockerfile` COPYs `web/` into the image, so the container must be rebuilt after
+  the APK lands — an scp alone changes nothing that nginx serves.
+- `deploy_web.ps1` wipes `web/` on every deploy, so the APK's durable home is
+  `/home/ubuntu/pos-web/downloads`; both scripts mirror it into `web/download` before the
+  rebuild. Publish once, and web deploys keep it alive.
+
+Run `publish_apk.ps1` after any production `full_apk` release; a Shorebird patch needs no
+re-publish because installed apps update themselves over the air.
 
 ## Key Rules
 - Keep release parity through Git only: local commit -> push -> deploy/distribute.
