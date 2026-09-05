@@ -25,13 +25,14 @@ source here, then run the sync — never hand-edit the generated copies.
 |---|---|---|
 | **GitHub Copilot** | `.github/` (native) | agents, skills, prompts, instructions, hooks — unchanged |
 | **Claude Code** | `C:\ERPNext\.claude\` + `C:\ERPNext\CLAUDE.md` | skills, agents, commands, hooks, settings.json |
-| **Codex** | `~/.codex/skills`, `~/.codex/prompts` + `C:\ERPNext\AGENTS.md` | skills, prompts, AGENTS routing |
+| **Codex** | workspace `.agents/skills`, `.codex/{agents,hooks,prompts}`, root `AGENTS.md`; optional global copies | skills, roles, compatible hooks, memory routing |
 
 ## Sync command
 ```powershell
 pwsh jarz_pos_mobile/.github/ai-sync.ps1            # both tools
 pwsh jarz_pos_mobile/.github/ai-sync.ps1 -Claude    # Claude only
 pwsh jarz_pos_mobile/.github/ai-sync.ps1 -Codex     # Codex only
+pwsh jarz_pos_mobile/.github/ai-sync.ps1 -Codex -WorkspaceOnly # no global or Claude writes
 pwsh jarz_pos_mobile/.github/ai-sync.ps1 -WhatIf    # preview, write nothing
 ```
 Both tools are launched from `C:\ERPNext`, so the generated `.claude/`, `CLAUDE.md`, and
@@ -48,9 +49,11 @@ are user-global under `~/.codex`.
 - **Hook logic** → edit `templates/claude/hooks/*.py`, run sync.
 
 ## What does NOT carry across
-- **Codex** has no spawnable sub-agents and no enforced PreToolUse hooks. The agent roster
-  becomes role guidance in `AGENTS.md`; isolation/parity are advisory there but mechanically
-  enforced under Claude Code via the synced hooks.
+- Codex supports roles/subagents and lifecycle hooks in current clients. Follow the
+  active session's delegation rules. `templates/codex/project-guard.py` translates
+  shell/apply_patch payloads into canonical guard inputs. Claude `ask` becomes
+  advisory context; denies remain denies. Changed hook definitions require user
+  review/trust; sync does not write trust hashes or approval settings.
 - Agent `tools:` are re-derived per tool (Copilot tool names don't map to Claude). The grants
   live in the `$AgentTools` map in `ai-sync.ps1`, not in the source frontmatter.
 
@@ -59,3 +62,12 @@ are user-global under `~/.codex`.
 - Agents: source `description` reused; `name` set from filename; `tools` from the map; body verbatim.
 - Prompts: `{{ VAR }}` placeholders become `<VAR>` fill-ins; an orchestrator preamble + `$ARGUMENTS` is prepended.
 - Claude hooks read Claude's payload (`tool_name`/`tool_input`, tools `Bash`/`Edit`/`Write`).
+- Codex patches use `tool_name=apply_patch` and `tool_input.command`. The adapter
+  checks every destination, including moves. Shell edits bypass patch inspection.
+  Run `tests/test_codex_guard.py` after adapter changes. See `context/tooling.md`
+  for activation, coverage and deploy-lock limitations.
+- Codex workspace skills/roles are always refreshed. `-WorkspaceOnly` also puts
+  prompt references in `.codex/prompts` and skips legacy global skills/prompts.
+  Slash-command availability depends on the client; files are always readable.
+- Curated project memory lives in `context/`, linked from root AGENTS.md. Historical
+  Claude notes remain local, discoverable through `context/claude-memory-index.md`.

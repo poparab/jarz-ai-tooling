@@ -36,12 +36,14 @@
 param(
     [switch]$Claude,
     [switch]$Codex,
+    [switch]$WorkspaceOnly,
     [switch]$NoSettings,
     [switch]$WhatIf
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not $Claude -and -not $Codex) { $Claude = $true; $Codex = $true }
+if ($WorkspaceOnly) { $Claude = $false; $Codex = $true }
 
 # --- Resolve roots ---------------------------------------------------------
 $SourceRoot    = $PSScriptRoot                                   # ...\jarz_pos_mobile\.github
@@ -94,7 +96,12 @@ function Write-Target($path, $content) {
 
 function Copy-TreeFresh($src, $dst) {
     if ($WhatIf) { Log "  [dry-run] copy tree $src -> $dst" 'DarkGray'; return }
-    if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
+    $resolvedDst = [IO.Path]::GetFullPath($dst)
+    $allowedRoots = @($WorkspaceRoot, $CodexHome) | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' }
+    if (-not ($allowedRoots | Where-Object { $resolvedDst.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) {
+        throw "Sync target outside workspace/Codex home: $resolvedDst"
+    }
+    if (Test-Path -LiteralPath $resolvedDst) { Remove-Item -LiteralPath $resolvedDst -Recurse -Force }
     Ensure-Dir (Split-Path -Parent $dst)
     Copy-Item -Recurse -Force $src $dst
     Log "  synced $dst" 'DarkGray'
@@ -162,7 +169,7 @@ function Sync-Prompts($doClaude, $doCodex) {
     $promptsSrc = Join-Path $SourceRoot 'prompts'
     if (-not (Test-Path $promptsSrc)) { return }
     $cmdDst   = Join-Path $ClaudeRoot 'commands'
-    $codexDst = Join-Path $CodexHome 'prompts'
+    $codexDst = if ($WorkspaceOnly) { Join-Path $WorkspaceRoot '.codex\prompts' } else { Join-Path $CodexHome 'prompts' }
     foreach ($f in Get-ChildItem -File -Filter '*.prompt.md' $promptsSrc) {
         $name = $f.Name -replace '\.prompt\.md$', ''
         $doc  = Parse-Doc (Read-Text $f.FullName)
@@ -212,6 +219,32 @@ function Sync-CodexScaffold {
     if (Test-Path $agentsMd) {
         Write-Target (Join-Path $WorkspaceRoot 'AGENTS.md') (Read-Text $agentsMd)
     }
+    # Keep workspace skills current even when global copies already exist.
+    Sync-Skills @((Join-Path $WorkspaceRoot '.agents\skills'))
+    foreach ($f in Get-ChildItem -File -Filter '*.agent.md' (Join-Path $SourceRoot 'agents')) {
+        $name = $f.Name -replace '\.agent\.md$', ''
+        $doc = Parse-Doc (Read-Text $f.FullName)
+        $desc = $doc.Desc.Trim('"')
+        $toml = 'name = ' + (ConvertTo-Json -InputObject $name -Compress) + "`n" +
+            'description = ' + (ConvertTo-Json -InputObject $desc -Compress) + "`n" +
+            'developer_instructions = ' + (ConvertTo-Json -InputObject $doc.Body -Compress) + "`n"
+        Write-Target (Join-Path $WorkspaceRoot ".codex\agents\$name.toml") $toml
+    }
+    $codexHooks = Join-Path $WorkspaceRoot '.codex\hooks'
+    foreach ($h in Get-ChildItem -File -Filter '*.py' (Join-Path $SourceRoot 'templates\claude\hooks')) {
+        Write-Target (Join-Path $codexHooks $h.Name) (Read-Text $h.FullName)
+    }
+    Write-Target (Join-Path $codexHooks 'project-guard.py') (Read-Text (Join-Path $SourceRoot 'templates\codex\project-guard.py'))
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    $pythonPath = if ($pythonCommand) { $pythonCommand.Source } else {
+        Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
+    }
+    if (-not (Test-Path -LiteralPath $pythonPath)) { throw 'Python runtime missing; cannot generate runnable Codex hooks.' }
+    $hookCommand = '"' + ($pythonPath -replace '\\','/') + '" "' + ((Join-Path $codexHooks 'project-guard.py') -replace '\\','/') + '"'
+    $pre = @{ matcher = 'Bash|PowerShell|exec_command|apply_patch|Edit|Write|MultiEdit'; hooks = @(@{type='command'; command=$hookCommand; timeout=20}) }
+    $post = @{ matcher = 'Bash|PowerShell|exec_command'; hooks = @(@{type='command'; command=$hookCommand; timeout=20}) }
+    $hookConfig = @{description='Jarz project guards adapted for Codex; review changed definitions in /hooks.'; hooks=@{PreToolUse=@($pre); PostToolUse=@($post)}}
+    Write-Target (Join-Path $WorkspaceRoot '.codex\hooks.json') ($hookConfig | ConvertTo-Json -Depth 8)
 }
 
 # --- Run -------------------------------------------------------------------
@@ -228,7 +261,7 @@ if ($Claude) {
 }
 if ($Codex) {
     Log 'Codex:' 'Green'
-    Sync-Skills @((Join-Path $CodexHome 'skills'))
+    if (-not $WorkspaceOnly) { Sync-Skills @((Join-Path $CodexHome 'skills')) }
     Sync-Prompts $false $true
     Sync-CodexScaffold
 }

@@ -3,16 +3,29 @@
 
 # Jarz POS - Agent Guide (Codex)
 
-Workspace `C:\ERPNext`, parent of two independent git repos plus the Frappe bench. Treat
-yourself as the **@jarz Tech Lead orchestrator**: classify each request by domain and follow
-the matching role's playbook below. (Codex has no spawnable sub-agents and no enforced hooks,
-so the domain "agents" act as role guidance + the shared skills act as playbooks. The same
-rules are mechanically enforced when this project is used from Claude Code.)
+Act as the Jarz tech lead: classify requests, follow the matching playbook and
+complete authorized work. Explain business consequences in plain language; use
+diagrams when helpful. Avoid repeated confirmation for authorized work.
+
+## Persistent project memory
+At the start of project work read `C:/ERPNext/jarz_pos_mobile/.github/context/README.md`,
+then the relevant topic. This is curated project memory, not an import of Claude
+transcripts into Codex's internal database. The archive index links historical
+notes for targeted lookup. Verify old incident status, deployed SHAs and pending
+tasks against current code/CI/live state. Current instructions override old notes.
+Update durable facts with evidence/date; never save secrets.
 
 ## Repos & topology
 - **Flutter POS app** - `jarz_pos_mobile/jarz_pos` -> github.com/poparab/jarz_pos_mobile (`main`)
 - **Backend (POS)** - `frappe_docker/development/frappe-bench/apps/jarz_pos` -> github.com/poparab/jarz_pos (`main`)
 - **WooCommerce integration** - `apps/jarz_woocommerce_integration` -> github.com/poparab/Woo_ERPNext
+- **Courier backend** - `frappe_docker/development/frappe-bench/apps/jarz_courier` -> `poparab/jarz_courier`
+- **Courier Flutter** - `jarz_courier_mobile` -> `poparab/jarz_courier_mobile`
+- **WordPress plugin** - `jarz_woo_plugin` -> `poparab/jarz-woo-plugin`
+- **AI tooling/context** - `jarz_pos_mobile/.github` -> `poparab/jarz-ai-tooling` (independent Git repo)
+- **Infrastructure checkout** - `frappe_docker` -> `frappe/frappe_docker`; inspect drift before changes.
+- `jarz_pos_mobile/` itself is NOT a Git repo. Bare `apps/` references mean
+  `frappe_docker/development/frappe-bench/apps/`.
 - **Servers (SSH `ubuntu@<ip>`, key `jarz_pos_mobile/ERPNext-stg.pem`):**
   - Production `13.36.132.13` -> erp.orderjarz.com
   - Staging `13.36.219.136` -> erpstg.orderjarz.com (AMI clone of prod)
@@ -24,6 +37,7 @@ rules are mechanically enforced when this project is used from Claude Code.)
 
 ## CRITICAL - Domain isolation (non-negotiable)
 - `jarz_pos` and `jarz_woocommerce_integration` are COMPLETELY INDEPENDENT - never import from each other (shared standard Frappe/ERPNext APIs excepted).
+- Courier backend may depend on POS; POS must not depend on courier. Courier and Woo must not import each other.
 - Keep edits scoped: backend -> `apps/jarz_pos/`; Woo -> `apps/jarz_woocommerce_integration/`; Flutter -> `jarz_pos_mobile/jarz_pos/` (HTTP to backend only). Decompose multi-domain work into separate per-domain steps after fixing the API contract.
 
 ## Routing - when X, act as role / load skill
@@ -43,16 +57,69 @@ rules are mechanically enforced when this project is used from Claude Code.)
 | Server logs, container health, SSH debug | role `debug-server`; skill `docker-erpnext-ops` |
 | Code/security review | role `code-reviewer` |
 
-## Release handoff (before closing any task)
-- Backend/Frappe/Woo/Python/DocType change -> commit/push -> deploy staging -> verify -> deploy production -> verify (stop at any production gate and say so).
-- Flutter/mobile change -> classify Android release: **`full_apk`** (native/plugin/permission/assets/env/`pubspec`/`shorebird.yaml` -> Firebase App Distribution), **`shorebird_patch`** (Dart-only `lib/**` -> Shorebird OTA), or **`none`** (state explicitly). Logic in `jarz_pos/scripts/release_router.ps1` + `classify_mobile_release.ps1`.
-- Default release orchestration entrypoint is `jarz_pos/scripts/release_router.ps1`; keep `jarz_pos_mobile/server-config/deploy_remote.ps1` as the backend-only compatibility wrapper.
+## Shared checkouts and release ownership
+- Preserve other chats' edits. Commit explicit owned paths:
+  `git commit -m "..." -- <paths>`; stage new files by explicit path first.
+- Do not use tree-wide add/commit/stash/restore/reset/clean or switch branches in
+  a shared checkout. Build worktrees can isolate builds; the bench still runs its
+  installed app paths. Commit producer APIs before consumers.
+- For sandbox ownership errors use per-command
+  `git -c safe.directory=C:/ERPNext/<exact-repo> -C <repo> ...`; never trust `*`.
+- **Default to a topic task:** implement, verify, commit/push owned changes and
+  report the SHA plus pending release. Do not deploy or dispatch mobile workflows.
+  A user request to ship/deploy/release makes the task the release task. This newer
+  workflow supersedes older role/skill wording requiring every topic to deploy.
+- Release tasks serialize across both servers, check `.claude/locks/deploy.lock`,
+  wait for backend CI (it uses staging's app volume), inspect `-PlanOnly`, pass
+  `-Commit <sha>` and verify deployed SHAs for every affected app. Hooks alone
+  do not prove exclusive access or successful deployment.
+- Use `jarz_pos_mobile/jarz_pos/scripts/release_router.ps1`; the sibling
+  `server-config/deploy_remote.ps1` remains a backend compatibility wrapper.
+- Release path: commit/push -> staging deploy/verify -> production deploy/verify,
+  including migrations and worker/frontend health. Honor current authorization;
+  disclose any actual production gate that remains blocked.
+- Classify mobile with `scripts/classify_mobile_release.ps1`: `full_apk`,
+  `shorebird_patch`, or `none`. Dart-only is not enough: main/core/data/domain/
+  services paths and `.arb` assets can require full APKs.
+- For runtime changes the established release preference is Shorebird coverage
+  for staging AND production, plus full APKs when required. Check each flavor's
+  native/toolchain base; never force an incompatible patch. Both use stable track.
+- Full APKs must publish the same artifact to the corresponding `/pos/download/`
+  and verify metadata/update floor. CI already publishes; verify before manually
+  repeating it. Docs/AI-tooling only: Android `none`, no application deployment.
+
+## Verification and local operations
+- Read current workflow test lists. Broad `bench run-tests --app` on a populated
+  site can delete Item Prices and commit through ERPNext bootstrap. Approved mock
+  modules use `--skip-before-tests`; read-only GL audits use `bench execute`.
+- Site-less stubs cannot prove DB/permissions/concurrency/accounting behavior.
+  Use relevant real-stack checks and inspect actual values in passing output.
+- Local source checked 2026-09-06: Frappe 16.13.0 / ERPNext 16.12.0. Old local-v15
+  notes are obsolete; source versions do not prove runtime/site health.
+- Local development is recorded as WSL2 Ubuntu-24.04 Docker via
+  `C:/ERPNext/scripts/jarz-dev.ps1`; preserve compose project name
+  `frappe_docker_devcontainer` and its keepalive task. Check live state first.
+- Use tracked `scripts/remote_exec.ps1` with payloads in `.scratch/<topic>` for
+  server probes; `-AllowWrite` is for authorized data maintenance. Do not copy
+  Claude allowlists as Codex permissions or print credentials/site config/keys.
 
 ## Available tooling
+- Prefer current workspace skills under `C:/ERPNext/.agents/skills`; global copies
+  can lag. Codex can expose specialized subagents; follow active delegation rules.
+  Role files also serve as playbooks without spawning an agent.
+- GitHub, Sentry and browser tools were present at migration; discover callable
+  capabilities instead of reusing Claude MCP names.
 - **Skills** (`~/.codex/skills/`): `docker-erpnext-ops`, `erpnext-accounting`, `flutter-clean-architecture`, `frappe-doctype-patterns`, `offline-first-patterns`, `flutter-release-ops`.
 - **Prompts** (`~/.codex/prompts/`): `debug`, `deploy`, `release`, `generate-tests`, `new-api-endpoint`, `new-doctype`, `new-feature`, `review`.
 - Path-scoped conventions: `jarz_pos_mobile/.github/instructions/*.instructions.md`.
 
 ## Maintenance
-Generated file. Edit canonical source under `jarz_pos_mobile/.github/` and run
-`pwsh jarz_pos_mobile/.github/ai-sync.ps1`. See `.github/AI_TOOLING.md`.
+Edit canonical sources, then run `pwsh -File
+C:/ERPNext/jarz_pos_mobile/.github/ai-sync.ps1 -Codex -WorkspaceOnly` to update
+root instructions, workspace skills/roles/hooks/prompt files without changing
+Claude or global Codex settings. See `.github/AI_TOOLING.md` and `context/tooling.md`.
+The Codex adapter handles shell and apply_patch payloads. Changed hook definitions
+require user review/trust in Codex; never write trusted hashes or bypass review.
+Unsupported Claude `ask` decisions become advisory context. File hooks cannot
+inspect shell-based file writes. Deploy locks can outlive denied/interrupted
+commands; inspect real ownership/process state before cleanup.
