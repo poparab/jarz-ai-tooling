@@ -9,6 +9,11 @@
             "type": "command",
             "command": "python \"__CLAUDE_HOOKS_DIR__/dangerous-commands-check.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"__CLAUDE_HOOKS_DIR__/deploy-lock-guard.py\"",
+            "timeout": 10
           }
         ]
       },
@@ -23,6 +28,34 @@
           {
             "type": "command",
             "command": "python \"__CLAUDE_HOOKS_DIR__/concurrent-edit-guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"__CLAUDE_HOOKS_DIR__/deploy-lock-guard.py\" --release",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"__CLAUDE_HOOKS_DIR__/permission-denied-log.py\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python \"__CLAUDE_HOOKS_DIR__/deploy-lock-guard.py\" --release",
             "timeout": 10
           }
         ]
