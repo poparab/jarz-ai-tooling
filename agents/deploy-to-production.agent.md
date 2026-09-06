@@ -59,9 +59,11 @@ Use `docker-erpnext-ops` for container and bench behavior, and `flutter-release-
 ### Phase 2: Release
 Run the smart router from the Flutter repo:
 ```powershell
-cd c:\ERPNext\jarz_pos_mobile\jarz_pos
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release_router.ps1 -Environment production
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\release_router.ps1" -Environment production
 ```
+
+Use the absolute script path and one command per tool call (no `cd`, no trailing pipe).
+If the command is refused, stop and report it exactly as typed; do not re-spell it.
 
 Use the router as the default release path for backend and web orchestration. Keep
 `server-config/deploy_remote.ps1` as the backend-only compatibility path when a release does

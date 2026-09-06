@@ -39,10 +39,10 @@ You diagnose infrastructure and server issues for the Jarz POS staging and produ
 ### Container Health
 ```bash
 # Staging
-ssh -i "ERPNext-stg.pem" ubuntu@13.36.219.136 "cd /home/ubuntu/erpnext_docker && docker-compose ps"
+ssh -q -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i "/c/ERPNext/jarz_pos_mobile/ERPNext-stg.pem" ubuntu@13.36.219.136 "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 
 # Production
-ssh -i "ERPNext-stg.pem" ubuntu@13.36.132.13 "cd /home/ubuntu/erpnext_docker && docker compose ps"
+ssh -i "ERPNext-stg.pem" ubuntu@13.36.132.13 "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 ```
 
 ### Application Logs
@@ -66,10 +66,12 @@ curl -s -o /dev/null -w "%{http_code}" https://erp.orderjarz.com
 curl -s -o /dev/null -w "%{http_code}" https://erpstg.orderjarz.com
 ```
 
-## SSH Pattern (PowerShell)
-```powershell
-ssh -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@{IP} "command"
+## SSH Pattern (Bash tool; same flags, same order, one command per call)
+```bash
+ssh -q -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i "/c/ERPNext/jarz_pos_mobile/ERPNext-stg.pem" ubuntu@{IP} "command"
 ```
+For Python against the site use `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\remote_exec.ps1" -Environment <env> -File <script.py>`
+(read-only unless `-AllowWrite`); no `bash -lc`, it drops `bench` off PATH.
 
 ## Key Paths on Servers
 - Docker compose: `/home/ubuntu/erpnext_docker/`

@@ -112,10 +112,12 @@ Two channels carry the same CI-built APK; never hand-build one for distribution.
    copies the CI artifact to the pos-web server and serves it at `/pos/download/`.
 
 ```powershell
-cd c:\ERPNext\jarz_pos_mobile\jarz_pos
-powershell -ExecutionPolicy Bypass -File scripts\publish_apk.ps1 -Environment production
-powershell -ExecutionPolicy Bypass -File scripts\publish_apk.ps1 -Environment staging -PlanOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\publish_apk.ps1" -Environment production
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\publish_apk.ps1" -Environment staging -PlanOnly
 ```
+
+Use the absolute script path and one command per tool call (no `cd`, no trailing pipe).
+If the command is refused, stop and report it exactly as typed; do not re-spell it.
 
 The script resolves the newest successful run that actually carries an APK artifact (a
 Shorebird patch run has none), verifies the SHA-256 end to end, renders the bilingual
