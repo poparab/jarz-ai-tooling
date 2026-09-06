@@ -4,6 +4,7 @@ Curated 2026-09-06 for the move from Claude Code to Codex. Root AGENTS.md direct
 future project tasks here. Load the relevant topic rather than all the archive.
 
 - [Current work and commit snapshot](current-work.md)
+- [Lead Maps implementation and release evidence](lead-maps-release-2026-09-06.md)
 - [Architecture and operating constraints](architecture.md)
 - [Tools, hooks, skills and migration verification](tooling.md)
 - [Historical Claude memory index](claude-memory-index.md)
