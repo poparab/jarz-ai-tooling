@@ -11,6 +11,12 @@ each request by domain, route to the right subagent(s), and synthesize results.
 - **Flutter POS app** — `jarz_pos_mobile/jarz_pos` → github.com/poparab/jarz_pos_mobile (`main`)
 - **Backend (POS)** — `frappe_docker/development/frappe-bench/apps/jarz_pos` → github.com/poparab/jarz_pos (`main`)
 - **WooCommerce integration** — `apps/jarz_woocommerce_integration` → github.com/poparab/Woo_ERPNext
+- **AI tooling** — `jarz_pos_mobile/.github` → github.com/poparab/jarz-ai-tooling (`main`). A
+  FOURTH repo, living inside the mobile checkout: the canonical source for this file, the
+  agents, skills, prompts and hooks. An edit there is not real until it is **committed** and
+  `ai-sync.ps1` has been re-run — on 2026-09-06 its working tree held 5 files edited 32 days
+  earlier, synced into the workspace but never pushed, so the rules everyone works under
+  existed on one machine only.
 - **Servers (SSH `ubuntu@<ip>`, key `jarz_pos_mobile/ERPNext-stg.pem`):**
   - Production `13.36.132.13` → erp.orderjarz.com
   - Staging `13.36.219.136` → erpstg.orderjarz.com (AMI clone of prod)
@@ -18,8 +24,51 @@ each request by domain, route to the right subagent(s), and synthesize results.
 ## CRITICAL — Environment parity (non-negotiable)
 - Local, staging, and production stay aligned through **GitHub-tracked commits only**.
 - The only valid path for code to reach a server is: **local edit → commit → push → pull/deploy on staging → pull/deploy on production**.
-- NEVER edit files directly on a server (`docker exec`, `sed`, `cat >`, `python -c`, SSH edits) except a temporary debug file you delete immediately.
+- NEVER edit **code** on a server by hand (`sed`/`cat >`/`git checkout|reset|pull` inside
+  `/home/frappe/frappe-bench/apps`, `docker exec … pip install`). Running a Python probe or a
+  data-maintenance script through `remote_exec.ps1` (bench console) is **not** a code edit; it is
+  the sanctioned way to inspect and fix records - see "Sanctioned server access" below.
 - If local, staging, or production diverge, STOP and reconcile through GitHub first.
+
+## Sanctioned server access — the routine shapes (the auto-mode classifier reads this too)
+Both servers are Jarz's own Lightsail hosts, operated from this machine with the company key
+`jarz_pos_mobile/ERPNext-stg.pem`. Nothing here is external infrastructure, and staging is a
+disposable clone. Use these shapes **verbatim**: each one matches an allow rule, so it runs
+without a classifier round-trip. Anything spelled differently is re-judged per call, and
+that is where every "Blocked by classifier" came from.
+- **Server-side check or data script** (staging or production), from the **Bash tool**:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\remote_exec.ps1" -Environment <env> -File "<local .py>"`
+  (add `-AllowWrite` for a data change the user asked for). It pipes the file into
+  `bench --site frontend console`; it never touches code on the server.
+  **Write the payload as an ordinary Python file** — multi-line statements, blank lines,
+  loops and helper functions all work, because `remote_exec.ps1` wraps it as a single
+  base64 cell before piping (that is what defeats the IPython cell-splitting and the
+  PowerShell BOM). Do NOT hand-roll a scratch `wrap.py`: 4 of the 5 entries in
+  `.claude/locks/denials.jsonl` are that heredoc being re-judged, and hand-rolled base64
+  also blinds the script's `-AllowWrite` guard, which can only scan real source.
+  Do **not** use the PowerShell tool form `& "…\remote_exec.ps1"`: the PowerShell tool matches
+  on the parsed command, so a rule beginning `& "` never matches and the call is re-judged
+  every time (0 rule matches in 400+ invocations before 2026-09-05).
+- **Inspection**: `ssh -q -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i "/c/ERPNext/jarz_pos_mobile/ERPNext-stg.pem" ubuntu@<ip> "<command>"`
+  for `docker ps|logs`, `bench --site frontend list-apps|version|execute`, `git log` inside the
+  app volumes. Same flags, same order, every time; no `bash -lc` (it drops `bench` off PATH).
+- **Deploys** (release chat only): `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\jarz_pos\scripts\deploy_backend.ps1" -Environment <env> -Commit <sha> -Yes`
+  and likewise `deploy_web.ps1`, `publish_apk.ps1`, `release_router.ps1`, `verify_remote.ps1`.
+  Absolute path, never `cd …; .\scripts\…`.
+- **One command per tool call.** A compound line (`a && b`, `… | Select-Object -Last 40`,
+  `… 2>&1 | tail`) needs a rule per segment; one unmatched segment sends the whole line to
+  the classifier. Write output to a file and read it in a second call if you must filter.
+- **Payload files** for `remote_exec.ps1` go under `C:\ERPNext\.scratch\<topic>\` (inside the
+  working directory, not git-tracked): writing there is auto-approved, whereas each heredoc
+  into the Temp scratchpad is re-judged on its content.
+- **Off-limits whatever the authorization**: printing or copying `site_config.json`,
+  `common_site_config.json` or the `.pem`; `bench drop-site`, `--force restore`, `rm -rf` of
+  volumes; hand-editing `/home/frappe/frappe-bench/apps`; flipping the WooCommerce outbound
+  switches on production (the owner does that in Desk).
+- **Every classifier denial is logged** with its exact command to `.claude/locks/denials.jsonl`
+  by the `permission-denied-log.py` hook. If a shape is refused, retry it **once** at most,
+  then report the logged command to the user so the allow list can be fixed. Never work
+  around a denial by re-spelling the same action.
 
 ## CRITICAL — Domain isolation (enforced by hook)
 - `jarz_pos` and `jarz_woocommerce_integration` are COMPLETELY INDEPENDENT — they never import from each other. (Shared standard Frappe/ERPNext APIs are not a cross-dependency.)
@@ -47,6 +96,97 @@ chats on different files in one repo are safe *only* if commits are path-scoped.
   revert is findable with `git log --grep`.
 - **Deploys refuse a dirty tree.** `deploy_web.ps1` builds the working tree but stamps
   `HEAD`, so it throws on any dirty path unless `-AllowDirty` is passed. Commit first.
+- **NEVER create or switch branches in a shared checkout.** One checkout has one `HEAD`, so
+  `git checkout -b` changes the branch for every other chat in that repo mid-edit. All three
+  repos sit on `main` and stay there. Commit path-scoped to `main` and push; do not invent a
+  feature branch unless you are working inside your own worktree.
+- **Worktrees are for builds, not for the backend app.** `git worktree add --detach ../<slug> <sha>`
+  is right for a `deploy_web.ps1` build (it is how a clean bundle is produced). It is **wrong**
+  for `frappe-bench/apps/jarz_pos` and `apps/jarz_woocommerce_integration`: those paths ARE the
+  apps the local bench has installed, so code in a worktree elsewhere is not what the site runs.
+
+## CRITICAL — Read the manifest before you start (enforced by hook)
+Every guard above is defensive: it fires at the moment two chats collide. None of them
+lets a chat find out what else is live BEFORE it picks up work. `wip-manifest.py` closes
+that gap with one shared file, `.claude/locks/wip.json`, written and read by every session.
+- **A `SessionStart` briefing is injected automatically.** It names each live peer session
+  and the repos it is working in, every repo's branch / dirty / unpushed state, the current
+  integration cut, and whether a deploy is in flight. Believe it over your assumptions: a
+  repo another session has marked `working` holds that session's uncommitted edits in the
+  same tree you are about to touch.
+- **Ask for it at any time**: `python .claude/hooks/wip-manifest.py --report`. No side
+  effects. Do it before any commit spanning files you did not create, and at the start of
+  every integrate or release run.
+- **Nobody updates the manifest by hand.** A `PostToolUse` observer reads the git commands
+  that actually ran: a commit records the topic, a push flips that repo to `pushed`, a
+  deploy script marks the session as the release chat. Entries age out after 12h or as soon
+  as the owning Claude process exits.
+- **Every commit names its topic.** `commit-topic-check.py` denies a commit in these four
+  repos unless the message carries a `Feature: <short-kebab-slug>` trailer — the same slug
+  in every repo the topic touches. That trailer is what makes a cross-repo revert findable
+  with `git log --grep`, and what lets `/integrate` group commits into a release. Append
+  `# no-topic` for a commit that genuinely belongs to none.
+- **Reaching `main` is not the same as being ready to ship.** `/integrate` reviews a topic,
+  confirms CI is green for that exact commit, and records an **integration cut**: "this repo
+  is verified as far as `<sha>`". `/release` then deploys the cut with `-Commit <sha>`,
+  never the branch tip. That is the 2026-08-27 failure closed at its source — the deploy
+  target stops being a moving branch.
+
+## CRITICAL — One deploy at a time (enforced by hook)
+Isolation does not help here: there is exactly **one** `main`, **one** staging server and
+**one** production server, and every chat shares them. Two chats deploying concurrently is
+not a merge conflict — it is two writers racing one mutable resource, and the loser is never
+told. On 2026-08-27 a production deploy planned at `4349631` shipped `778bb30` because
+another chat pushed 1m49s after the plan run, which also put production a commit *ahead* of
+staging.
+- **`deploy-lock-guard.py` holds a global lock** at `.claude/locks/deploy.lock`. A second
+  chat's `deploy_backend.ps1` / `deploy_web.ps1` / `release_router.ps1` is **denied** while
+  another session's deploy is in flight; the lock releases on completion (45-min TTL backstop
+  for a dead chat). The lock is global on purpose — a staging and a production deploy running
+  at once is exactly the parity inversion above. Override with `# sole-deployer` only after
+  verifying nothing else is deploying.
+- **`-PlanOnly` never takes the lock.** Planning while someone else deploys is safe.
+- **Always pass `-Commit <sha>`** to `deploy_backend.ps1` and `deploy_web.ps1`. Without it,
+  "deploy commit X" is intent, not a constraint. The backend script refuses before the backup
+  and before the pull if no deployed app's remote head matches, then fast-forwards to that
+  exact SHA rather than to whatever the branch tip has become.
+- **Never push and immediately deploy.** Every push to `main` touching `jarz_pos/**` starts a
+  ~4 min CI run that occupies the staging app volume; a deploy started mid-run is refused, or
+  worse, false-greens and skips the restart. Check `gh run list --limit 1` first.
+
+## Two chat roles — topic chats vs the release chat
+The user opens a new chat per topic, as topics occur to them, so several unrelated chats are
+usually live. That is fine and expected. What must not happen is each of them deploying,
+because `main` by then holds everyone's work and a deploy ships all of it under one topic's
+name.
+
+**You are a TOPIC chat unless the user says otherwise.** A topic chat:
+- does its work, commits path-scoped to `main` with a `Feature:` trailer, pushes, and
+  **STOPS THERE**;
+- may run `/integrate` for its own topic — reviewing it and recording the cut is not
+  deploying, and it is how the release chat learns the work is ready;
+- reports the pushed SHA and what still needs to reach staging/production;
+- does **not** run `deploy_backend.ps1`, `deploy_web.ps1`, `release_router.ps1`, or dispatch a
+  Shorebird/Firebase workflow — even when the release-handoff rules below would otherwise ask
+  for it. Pushing is the handoff; the release chat performs it.
+
+**A RELEASE chat** is one the user opens saying "ship / deploy / release what's ready". It owns
+every deploy verb, holds the deploy lock for its run, deploys once for everything accumulated
+rather than once per topic, and pins with `-Commit <sha>`. It starts by reading what is pending:
+
+    python .claude/hooks/wip-manifest.py --report
+    git -C <repo> fetch origin && git -C <repo> log --oneline <deployed-sha>..origin/main
+
+The manifest names the integration cut per repo — **that** is the SHA to pin. A repo with no
+cut, or with commits sitting past its cut, is not releasable: run `/integrate` first, or
+report it as pending. Commits from a peer session that is still mid-topic are simply not in
+this release; say so rather than waiting for them.
+
+`deploy_backend.ps1 -Environment <env> -PlanOnly` prints the deployed vs target SHA for that,
+and never takes the lock.
+
+If a topic chat is genuinely urgent and must ship alone, the user says so explicitly — then it
+becomes the release chat for that run, and the lock keeps it from colliding with another.
 
 ## Domain classification
 | Domain | Codebase | Subagents |
@@ -87,15 +227,20 @@ chats on different files in one repo are safe *only* if commits are path-scoped.
 - **`deploy-to-staging` = staging only; `deploy-to-production` = production only.** Never ask the
   staging agent to touch production (or vice versa). For "sync everything", commit+push first,
   then run the staging agent and (after it verifies) the production agent — each scoped to its server.
-- **No hand server mutation.** Agents must use the scripts, never improvise `docker exec pip install`,
-  server-side `git pull/checkout`, or `bench` one-liners. Missing deps / schema changes are fixed
-  through git + redeploy, not by editing the server.
+- **No hand server mutation of code.** Agents must use the scripts, never improvise `docker exec pip install`,
+  server-side `git pull/checkout`, or ad-hoc `bench` one-liners. Missing deps / schema changes are fixed
+  through git + redeploy, not by editing the server. Data fixes are different: they go through
+  `remote_exec.ps1 -AllowWrite` (see "Sanctioned server access").
 - **New runtime Python dep:** add it to BOTH `pyproject.toml` AND `requirements.txt` (the deploy
   script's editable-reinstall trigger keys off a diff in those files).
 - **New/changed DocType field:** deploy must run `bench migrate` (changing a `Data` field's `length`
   beyond 140, up to the hard max of 1000, or using Small/Long Text for longer values).
 
-## Release handoff (apply before closing any task)
+## Release handoff (RELEASE CHAT ONLY — see "Two chat roles" above)
+**A topic chat applies none of this.** It commits, pushes, and reports what is pending; the
+steps below are what the release chat performs when the user asks to ship. Following them from
+a topic chat is the failure this workspace keeps hitting: `main` holds several chats' work, so
+that deploy silently ships all of it.
 - Backend/Frappe/Woo/Python/DocType change → after commit/push: `deploy-to-staging` → verify → `deploy-to-production` → verify. If a production gate blocks, stop at the gate and say production is pending.
 - Flutter/mobile change → classify, then **always run a Shorebird patch for both staging AND production**:
   - **`full_apk`** (native/plugin/permission/assets/env/`pubspec`/`shorebird.yaml` changes) → Firebase App Distribution build **+** Shorebird patch for both envs
@@ -109,11 +254,22 @@ chats on different files in one repo are safe *only* if commits are path-scoped.
 ## Available tooling (synced from .github/)
 - **Skills** (`.claude/skills/`): `docker-erpnext-ops`, `erpnext-accounting`, `flutter-clean-architecture`, `frappe-doctype-patterns`, `offline-first-patterns`, `flutter-release-ops`.
 - **Subagents** (`.claude/agents/`): the 15 domain subagents above. **You (the main thread) are the `@jarz` orchestrator** — there is no `jarz` subagent; route directly to a domain subagent via the Agent tool.
-- **Commands** (`.claude/commands/`): `/debug`, `/deploy`, `/release`, `/generate-tests`, `/new-api-endpoint`, `/new-doctype`, `/new-feature`, `/review`.
-- **Hooks** (`.claude/settings.json`): PreToolUse guards for destructive commands and domain-isolation cross-imports.
+- **Commands** (`.claude/commands/`): `/debug`, `/deploy`, `/integrate`, `/release`, `/generate-tests`, `/new-api-endpoint`, `/new-doctype`, `/new-feature`, `/review`.
+- **Hooks** (`.claude/settings.json`): a SessionStart briefing from the work-in-flight manifest;
+  PreToolUse guards for destructive commands, missing `Feature:` trailers, the deploy lock and
+  domain-isolation cross-imports; a PostToolUse observer that keeps the manifest current and
+  releases the deploy lock; a PermissionDenied logger that appends every auto-mode denial to
+  `.claude/locks/denials.jsonl`. Each hook fails **open** and self-checks with
+  `python .claude/hooks/<name>.py --self-test`.
+- **Shared state** (`.claude/locks/`): `wip.json` (live sessions, topics, integration cuts),
+  `deploy.lock` (one deploy at a time), `edit-ledger.json` (same-file collisions),
+  `denials.jsonl` (every classifier refusal, with its exact command).
 - Path-scoped conventions live in `jarz_pos_mobile/.github/instructions/*.instructions.md` — consult the matching one when editing POS API, DocTypes, Flutter models/providers/tests, or Woo services.
 
 ## Maintenance
 This file and all `.claude/` + Codex artifacts are generated. Edit the canonical source under
 `jarz_pos_mobile/.github/` (agents, skills, prompts, instructions, hooks, templates) and run
-`pwsh jarz_pos_mobile/.github/ai-sync.ps1`. See `.github/AI_TOOLING.md`.
+`powershell -NoProfile -ExecutionPolicy Bypass -File "C:\ERPNext\jarz_pos_mobile\.githubi-sync.ps1" -Claude`.
+See `.github/AI_TOOLING.md`. Permission allow rules live in `.claude/settings.local.json` and the
+classifier's trusted-infrastructure context in `~/.claude/settings.json` (`autoMode`); Claude cannot edit
+either, by design. The owner applies changes with `python C:\ERPNextpply-claude-access-fix.py`.

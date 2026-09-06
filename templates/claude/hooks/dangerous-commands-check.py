@@ -54,18 +54,123 @@ DENY_PATTERNS = [
 ]
 
 
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+_ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+_WRAPPERS = {"sudo", "env", "time", "nohup", "command", "cmd", "cmd.exe", "/c", "call", "start"}
+_COMMIT = re.compile(r'\bgit\s+(?:-C\s+\S+\s+)?commit\b')
+
+
+def strip_heredocs(command):
+    """Drop heredoc BODIES — data being written somewhere, not commands to run."""
+    lines = command.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        out.append(lines[i])
+        m = _HEREDOC.search(lines[i])
+        i += 1
+        if not m:
+            continue
+        tag = m.group(2)
+        while i < len(lines) and lines[i].strip() != tag:
+            i += 1
+        i += 1
+    return "\n".join(out)
+
+
+def split_commands(text):
+    """Simple commands, splitting on separators OUTSIDE quotes. A `;`, `&&` or
+    newline inside a commit message must not split the command carrying it."""
+    segs, buf, quote, i, n = [], [], None, 0, len(text)
+    while i < n:
+        c = text[i]
+        if quote:
+            buf.append(c)
+            if c == "\\" and quote == '"' and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            buf.append(c)
+            i += 1
+            continue
+        if c in ";\n|&(){}":
+            segs.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    segs.append("".join(buf))
+    return [s for s in segs if s.strip()]
+
+
+def invokes_git(segment):
+    """True when this simple command's command word is git."""
+    toks = segment.strip().split()
+    k = 0
+    while k < len(toks) and (_ASSIGN.match(toks[k]) or toks[k].lower() in _WRAPPERS):
+        k += 1
+    if k >= len(toks):
+        return False
+    head = toks[k].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return head in ("git", "git.exe")
+
+
+def blank_quoted(text):
+    """`text` with the contents of quoted spans replaced by spaces, same length.
+    Lets a search for shell syntax ignore anything inside a commit message —
+    `-m "fix: a -- b"` must not read as a pathspec separator."""
+    out, quote, i, n = [], None, 0, len(text)
+    while i < n:
+        c = text[i]
+        if quote:
+            if c == "\\" and quote == '"' and i + 1 < n:
+                out.append("  ")
+                i += 2
+                continue
+            out.append(c if c == quote else " ")
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def missing_pathspec(command):
     """True when a `git commit` invocation carries no `--` pathspec separator.
 
     Path-scoped commits are mandatory here: `git commit -- <paths>` reads those
     paths straight from the working tree and bypasses the shared index, so a
     file another chat happened to `git add` cannot ride along.
+
+    Judged per simple command, and the search for `--` must be able to cross
+    newlines: a commit message with a body (a `Feature:` trailer, for one) puts
+    the pathspec several lines after the `commit` token, and the original
+    `[^\\n]*?` could not reach it — so every well-formed multi-line commit was
+    refused as unscoped.
     """
-    if not re.search(r'\bgit\s+(?:-C\s+\S+\s+)?commit\b', command):
-        return False
-    if re.search(r'\bgit\s+(?:-C\s+\S+\s+)?commit\b[^\n]*?\s--\s', command):
-        return False
-    return True
+    for seg in split_commands(strip_heredocs(command)):
+        if not invokes_git(seg):
+            continue
+        m = _COMMIT.search(seg)
+        if not m:
+            continue
+        # Match on the raw text (quoted paths must still parse), but look for
+        # the pathspec separator in the blanked view, so a `--` inside the
+        # message body is not mistaken for one. blank_quoted preserves length,
+        # so the match offset stays valid.
+        if not re.search(r'\s--\s', blank_quoted(seg)[m.end():]):
+            return True
+    return False
 
 
 # --- Tier 2: destructive, confirm -------------------------------------------
@@ -139,5 +244,50 @@ def main():
     sys.exit(0)
 
 
+def self_test():
+    checks = []
+
+    def check(name, cond):
+        checks.append((name, bool(cond)))
+
+    one_line = 'git -C apps/jarz_pos commit -m "fix: x" -- a.py'
+    multi = ('git -C apps/jarz_pos commit -m "fix: x\n\nFeature: my-topic\n\n'
+             'Co-Authored-By: Someone <x@y.z>" -- a.py b.py')
+
+    check("single-line pathspec commit passes", not missing_pathspec(one_line))
+    check("multi-line message with a pathspec passes", not missing_pathspec(multi))
+    check("multi-line message without a pathspec is caught", missing_pathspec(
+        'git -C apps/jarz_pos commit -m "fix: x\n\nFeature: my-topic"'))
+    check("bare commit is caught", missing_pathspec("git commit -m 'x'"))
+    check("commit -a is caught as unscoped too", missing_pathspec("git commit -am 'x'"))
+    check("non-commit git is ignored", not missing_pathspec("git -C apps/jarz_pos push origin main"))
+    check("no git at all is ignored", not missing_pathspec("ls -la"))
+    check("commit mentioned in an echo is not a commit", not missing_pathspec(
+        'echo "run git commit -m x later"'))
+    check("commit inside a heredoc body is not a commit", not missing_pathspec(
+        "cat > n.md <<'EOF'\ngit commit -m 'x'\nEOF"))
+    check("a real unscoped commit after a heredoc is caught", missing_pathspec(
+        "cat > n.md <<'EOF'\nhi\nEOF\ngit -C apps/jarz_pos commit -m 'x'"))
+    check("scoped commit followed by push passes", not missing_pathspec(multi + " && git push"))
+    check("-- inside the message does not count as a pathspec", missing_pathspec(
+        'git -C apps/jarz_pos commit -m "fix: a -- b"'))
+
+    # The tier-1 patterns must keep working.
+    check("git add -A still denied", any(
+        re.search(p, "git add -A", re.IGNORECASE) for p, _, _ in DENY_PATTERNS))
+    check("git stash still denied", any(
+        re.search(p, "git stash", re.IGNORECASE) for p, _, _ in DENY_PATTERNS))
+    check("git stash list still allowed", not any(
+        re.search(p, "git stash list", re.IGNORECASE) for p, _, _ in DENY_PATTERNS))
+
+    failed = [n for n, ok in checks if not ok]
+    for name, ok in checks:
+        print(("PASS  " if ok else "FAIL  ") + name)
+    print("%d/%d checks passed" % (len(checks) - len(failed), len(checks)))
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        sys.exit(self_test())
     main()
