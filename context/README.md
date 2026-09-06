@@ -5,6 +5,7 @@ future project tasks here. Load the relevant topic rather than all the archive.
 
 - [Current work and commit snapshot](current-work.md)
 - [Lead Maps implementation and release evidence](lead-maps-release-2026-09-06.md)
+- [B2B existing-customer ordering and release evidence](b2b-existing-customer-ordering.md)
 - [Architecture and operating constraints](architecture.md)
 - [Mixed UOM counts and ingredient alternatives](inventory-count-ingredient-alternatives.md)
 - [Tools, hooks, skills and migration verification](tooling.md)
