@@ -278,9 +278,11 @@ def prune(manifest, now=None):
 # --------------------------------------------------------------------------
 # Command classification (pure: no stdin/stdout, so --self-test can drive it)
 # --------------------------------------------------------------------------
-# The trailer sits inside the quoted -m argument, so the closing quote and the
-# pathspec usually follow it on the SAME line: do not anchor on end-of-line.
-_FEATURE_TRAILER = re.compile(r"(?:^|\s)Feature:\s*([A-Za-z0-9][A-Za-z0-9._\-]*)", re.MULTILINE)
+# A trailer starts its own line. The closing quote and the pathspec usually
+# follow it on the SAME line, so do not anchor on end-of-line — but DO anchor on
+# line start, or prose in the commit body ("the Feature: trailer CLAUDE.md asks
+# for") is scraped as a topic. That happened on the first real commit.
+_FEATURE_TRAILER = re.compile(r"^[ 	]*Feature:[ 	]*([A-Za-z0-9][A-Za-z0-9._\-]*)", re.MULTILINE)
 _GIT_COMMIT = re.compile(r"\bgit\s+(?:-C\s+(\S+)\s+)?commit\b")
 _GIT_PUSH = re.compile(r"\bgit\s+(?:-C\s+(\S+)\s+)?push\b")
 _GIT_WORKTREE = re.compile(r"\bgit\s+(?:-C\s+(\S+)\s+)?worktree\s+add\b")
@@ -753,6 +755,18 @@ def self_test():
         check("unrelated command says nothing", read_command("ls -la") is None)
         check("git status says nothing", read_command("git -C x status --short") is None)
         check("empty says nothing", read_command("") is None)
+
+        # Prose in the commit BODY mentioning the trailer is not a topic. The
+        # first real commit recorded a bogus topic "trailer" from the sentence
+        # "the Feature: trailer CLAUDE.md has asked for".
+        prose = (commit.replace("Feature: consumable-audit",
+                                "reinstates the Feature: trailer CLAUDE.md asks for"))
+        check("prose mentioning a trailer is not a topic",
+              (read_command(prose) or {}).get("topic") is None)
+        check("a real trailer under prose still wins",
+              (read_command(commit.replace("fix(pos): thing",
+                                           "fix(pos): add the Feature: trailer guard"))
+               or {}).get("topic") == "consumable-audit")
 
         # --- mentions are not invocations ---------------------------------
         check("grep for a push records nothing",

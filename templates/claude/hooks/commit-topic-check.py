@@ -55,7 +55,7 @@ REPO_TAILS = (
 _GIT_COMMIT = re.compile(r"\bgit\s+(?:-C\s+(\S+)\s+)?commit\b")
 _HAS_MESSAGE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b[^\n]*?\s(?:-m|--message)(?:\s|=)")
 _AMEND = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b[^\n]*?\s--amend\b")
-_TRAILER = re.compile(r"(?:^|\s)Feature:\s*([A-Za-z0-9][A-Za-z0-9._\-]*)", re.MULTILINE)
+_TRAILER = re.compile(r"^[ 	]*Feature:[ 	]*([A-Za-z0-9][A-Za-z0-9._\-]*)", re.MULTILINE)
 _PLACEHOLDER = re.compile(r"^(?:slug|topic|todo|tbd|xxx|name|feature)$", re.IGNORECASE)
 
 # --- Is this an INVOCATION, or merely a mention? ---------------------------
@@ -262,6 +262,14 @@ def self_test():
     check("commit -F file is allowed", not denied('git -C apps/jarz_pos commit -F msg.txt -- a.py'))
     check("bare --amend is allowed", not denied('git -C apps/jarz_pos commit --amend --no-edit'))
     check("override marker allows", not denied(backend + ' -m "chore: x" -- a.py ' + OVERRIDE_MARKER))
+
+    # A trailer must start its own line: prose in the body that merely says
+    # "Feature:" does not satisfy the rule.
+    check("prose mentioning a trailer does not satisfy it", denied(
+        backend + ' -m "fix: restore the Feature: trailer guard" -- a.py'))
+    check("prose plus a real trailer passes", not denied(
+        backend + ' -m "fix: restore the Feature: trailer guard'
+        + "\n\n" + 'Feature: my-topic" -- a.py'))
 
     # --- mentions are not invocations -------------------------------------
     # The shape that denied this hook's own end-to-end test on 2026-09-06:
