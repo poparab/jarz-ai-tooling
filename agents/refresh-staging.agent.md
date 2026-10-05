@@ -203,6 +203,13 @@ ssh --% -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.p
 # Fix WooCommerce URL + disable sync (via direct MariaDB — avoids quoting issues)
 & "C:\Program Files\Git\bin\bash.exe" "c:\ERPNext\jarz_pos_mobile\server-config\fix_woo_staging.sh" erp-backend-1
 
+# REQUIRED, before the scheduler: move production-origin Woo ids out of the demo store's id range.
+# Staging now holds PRODUCTION store ids, and demo.orderjarz.com's counters run through the same
+# numbers, so without this every new demo order/customer binds onto a real cloned record (2026-10-06:
+# six delivered cloned invoices re-pointed within 5 minutes of the scheduler starting). Needs the Woo
+# app at >= f03d5ce and WooCommerce Settings already pointing at the demo store (the guard refuses otherwise).
+ssh --% -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker exec erp-backend-1 bench --site frontend execute jarz_woocommerce_integration.utils.staging_rekey_cloned_ids.apply_after_refresh"
+
 # REQUIRED: Reset admin password (staging inherits production admin pw after restore)
 ssh --% -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker exec erp-backend-1 bench --site frontend set-admin-password 'Staging@Jarz'"
 
@@ -234,6 +241,7 @@ ssh --% -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.p
 - [ ] Staging `site_config.json` has `"disable_mail_server": 1`
 - [ ] Staging WooCommerce URL is `https://demo.orderjarz.com` (not production)
 - [ ] Staging WooCommerce sync is disabled (`enable_sync=0`)
+- [ ] Production Woo ids re-keyed BEFORE the scheduler was enabled (`apply_after_refresh` printed non-zero `rekey` counts; a second run prints zeros)
 - [ ] Admin password has been reset (staging inherits production admin pw after restore) — default: `Staging@Jarz`
 
 ## Relationship to AMI Clone Workflow

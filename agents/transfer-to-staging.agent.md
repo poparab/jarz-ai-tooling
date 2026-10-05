@@ -221,6 +221,18 @@ This will:
 - Change WooCommerce Settings `base_url` to `https://demo.orderjarz.com`
 - Verify Mode of Payment accounts
 
+**18b. Re-key production-origin Woo ids — REQUIRED before the scheduler or any sync runs:**
+```powershell
+ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker exec erp_backend_1 bench --site frontend execute jarz_woocommerce_integration.utils.staging_rekey_cloned_ids.apply_after_refresh"
+```
+The clone carries PRODUCTION store ids while staging talks to `demo.orderjarz.com`, whose order and
+customer counters run through the same numbers. Without this step every new demo order or customer
+binds onto a real cloned record (2026-10-05: a cloned customer overwritten; 2026-10-06: six delivered
+cloned invoices re-pointed). It moves invoice/order-map `woo_order_id` and `Customer.woo_customer_id` to
+`id + 1,000,000,000`; order numbers, product ids and history are untouched, and it is idempotent. Run it
+after step 18 (the guard refuses while `base_url` is still the production store). Needs the Woo app at
+`>= f03d5ce`.
+
 **19. Verify the WooCommerce payment-account resolution is present** (sanity check only):
 ```powershell
 ssh -o StrictHostKeyChecking=no -i "c:\ERPNext\jarz_pos_mobile\ERPNext-stg.pem" ubuntu@13.36.219.136 "docker exec erp_backend_1 grep -c _resolve_paid_to_account /home/frappe/frappe-bench/apps/jarz_woocommerce_integration/jarz_woocommerce_integration/services/order_sync.py"
@@ -262,6 +274,7 @@ Report with the table below.
 | Staging URL | ✅/❌ | HTTP 200 |
 | SSL certificate | ✅/❌ | CN=erpstg.orderjarz.com, expiry |
 | WC base_url fixed | ✅/❌ | https://demo.orderjarz.com |
+| Woo ids re-keyed (18b) | ✅/❌ | apply_after_refresh counts; 2nd run = 0 |
 | custom_kashier_account | ✅/❌ | kashier - J |
 | PE patch intact | ✅/❌ | _resolve_paid_to_account present |
 ```
