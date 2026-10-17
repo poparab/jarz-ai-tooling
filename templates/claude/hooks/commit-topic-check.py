@@ -28,9 +28,17 @@ carries the corrected command, Claude reads it and retries. One wasted call,
 no human in the loop.
 
 Only commits in the four workspace repos are checked — a commit in some other
-repo on this machine is none of this hook's business. A message this hook
-cannot read (`-F file`, a bare `--amend` that reuses the old message, an editor
-commit) is allowed: it fails open rather than guessing.
+repo on this machine is none of this hook's business. A `-F file` message is
+read from disk and judged like `-m`. A message this hook cannot read (a missing
+`-F` file, a bare `--amend` that reuses the old message, an editor commit) is
+allowed: it fails open rather than guessing.
+
+The trailer must sit in the message's LAST paragraph. git only parses the final
+paragraph as trailers, so a blank line between `Feature:` and a following
+`Co-Authored-By:` hides the topic from `git log --format=%(trailers)` and from
+anything that reads trailers properly — three mobile commits shipped that way
+on 2026-10-17 (94f1931, 97078e0, b139870), all through `-F`, which this hook
+did not read at the time.
 
 Escape hatch: append `# no-topic` for a commit that genuinely has no topic.
 
@@ -57,6 +65,61 @@ _HAS_MESSAGE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b[^\n]*?\s(?:-m|--mes
 _AMEND = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?commit\b[^\n]*?\s--amend\b")
 _TRAILER = re.compile(r"^[ 	]*Feature:[ 	]*([A-Za-z0-9][A-Za-z0-9._\-]*)", re.MULTILINE)
 _PLACEHOLDER = re.compile(r"^(?:slug|topic|todo|tbd|xxx|name|feature)$", re.IGNORECASE)
+_MSG_FILE = re.compile(r"""\s(?:-F|--file)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))""")
+_GIT_C_DIR = re.compile(r"""\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|(\S+))""")
+_BLANK_LINE = re.compile(r"\n[ \t]*\r?\n")
+
+
+def _first_group(match):
+    return next((g for g in match.groups() if g), "") if match else ""
+
+
+def _message_file(seg, cwd=None):
+    """Return the text of a `-F <file>` message, or None if it cannot be read."""
+    path = _first_group(_MSG_FILE.search(seg))
+    if not path or path == "-":
+        return None
+    candidates = [path]
+    if not os.path.isabs(path):
+        base = _first_group(_GIT_C_DIR.search(seg)) or cwd or ""
+        candidates = [os.path.join(base, path), os.path.join(cwd or "", path)]
+    for cand in candidates:
+        try:
+            with open(cand, encoding="utf-8-sig") as fh:
+                return fh.read()
+        except Exception:
+            continue
+    return None
+
+
+def _judge_message(text):
+    """Problem string for a full commit message, or None when the topic is fine."""
+    paragraphs = [p for p in _BLANK_LINE.split(text.replace("\r\n", "\n").strip()) if p.strip()]
+    found = _TRAILER.search(text)
+    if not found:
+        return "this commit carries no `Feature:` trailer"
+    if _PLACEHOLDER.match(found.group(1)):
+        return "the trailer's slug is the placeholder `%s`" % found.group(1)
+    if not paragraphs or not _TRAILER.search(paragraphs[-1]):
+        return ("the `Feature:` trailer is not in the message's last paragraph (a blank "
+                "line separates it from the end), so git does not parse it as a trailer")
+    return None
+
+
+def _judge_inline(seg):
+    """Problem string for a `-m` commit segment, or None when the topic is fine."""
+    found = _TRAILER.search(seg)
+    if not found:
+        return "this commit carries no `Feature:` trailer"
+    if _PLACEHOLDER.match(found.group(1)):
+        return "the trailer's slug is the placeholder `%s`" % found.group(1)
+    # The message runs to the next quote; a blank line before it means more
+    # paragraphs follow the trailer, which hides it from git's trailer parser.
+    rest = re.split(r"[\"']", seg[found.end():], maxsplit=1)[0].rstrip()
+    if _BLANK_LINE.search(rest):
+        return ("the `Feature:` trailer is not in the message's last paragraph (a blank "
+                "line separates it from the end), so git does not parse it as a trailer")
+    return None
 
 # --- Is this an INVOCATION, or merely a mention? ---------------------------
 # A command that writes, greps or echoes the text of a git commit is not a git
@@ -164,16 +227,17 @@ def decide(command, cwd=None):
     for seg in commit_segments(command):
         if not targets_workspace_repo(seg, cwd):
             continue
-        # A message this hook cannot read is not a message it may judge:
-        # `-F file`, an editor commit, or a bare --amend reusing the old one.
-        if not _HAS_MESSAGE.search(seg):
-            continue
-        found = _TRAILER.search(seg)
-        if found and not _PLACEHOLDER.match(found.group(1)):
-            continue
-        problem = ("the trailer's slug is the placeholder `%s`" % found.group(1)) if found \
-            else "this commit carries no `Feature:` trailer"
-        break
+        # A message this hook cannot read is not a message it may judge: a
+        # missing `-F` file, an editor commit, or a bare --amend reusing the old one.
+        if _HAS_MESSAGE.search(seg):
+            problem = _judge_inline(seg)
+        else:
+            text = _message_file(seg, cwd)
+            if text is None:
+                continue
+            problem = _judge_message(text)
+        if problem:
+            break
     if problem is None:
         return None
 
@@ -259,7 +323,8 @@ def self_test():
         'git -C apps/jarz_pos log --oneline -5'))
     check("empty command is ignored", not denied(""))
     check("editor commit (no -m) is allowed", not denied('git -C apps/jarz_pos commit -- a.py'))
-    check("commit -F file is allowed", not denied('git -C apps/jarz_pos commit -F msg.txt -- a.py'))
+    check("commit -F with an unreadable file is allowed", not denied(
+        'git -C apps/jarz_pos commit -F no-such-msg-file.txt -- a.py'))
     check("bare --amend is allowed", not denied('git -C apps/jarz_pos commit --amend --no-edit'))
     check("override marker allows", not denied(backend + ' -m "chore: x" -- a.py ' + OVERRIDE_MARKER))
 
@@ -294,6 +359,43 @@ def self_test():
         backend + ' -m "fix: a; b\n\nFeature: my-topic" -- a.py'))
     check("&& inside the message does not split it", not denied(
         backend + ' -m "fix: a && b\n\nFeature: my-topic" -- a.py'))
+
+    # --- the trailer must close the message -------------------------------
+    coauthor = "Co-Authored-By: Claude <noreply@anthropic.com>"
+    check("trailer then co-author in one block passes", not denied(
+        backend + ' -m "fix: x\n\nFeature: my-topic\n' + coauthor + '" -- a.py'))
+    check("blank line between trailer and co-author is denied", denied(
+        backend + ' -m "fix: x\n\nFeature: my-topic\n\n' + coauthor + '" -- a.py'))
+    check("trailing newline before the closing quote passes", not denied(
+        backend + ' -m "fix: x\n\nFeature: my-topic\n" -- a.py'))
+    check("PowerShell here-string passes", not denied(
+        backend + " -m @'\nfix: x\n\nFeature: my-topic\n" + coauthor + "\n'@ -- a.py"))
+
+    # --- -F message files are read ----------------------------------------
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="topic-check-")
+    try:
+        def msg(name, body):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="") as fh:
+                fh.write(body)
+            return os.path.join(tmp, name).replace("\\", "/")
+        ok = msg("ok.txt", "fix: x\n\nbody\n\nFeature: my-topic\n" + coauthor + "\n")
+        gap = msg("gap.txt", "fix: x\n\nFeature: my-topic\n\n" + coauthor + "\n")
+        none = msg("none.txt", "fix: x\n\njust a body\n")
+        crlf = msg("crlf.txt", "fix: x\r\n\r\nFeature: my-topic\r\n" + coauthor + "\r\n")
+        rel = msg("rel.txt", "fix: x\n\nFeature: my-topic\n")
+        check("-F with a good file passes", not denied(backend + ' -F "%s" -- a.py' % ok))
+        check("-F with a blank line before co-author is denied", denied(backend + ' -F "%s" -- a.py' % gap))
+        check("-F with no trailer is denied", denied(backend + ' -F "%s" -- a.py' % none))
+        check("-F with CRLF endings passes", not denied(backend + ' -F "%s" -- a.py' % crlf))
+        check("--file=path is read", denied(backend + ' --file=%s -- a.py' % gap))
+        check("-F relative to a good file passes", not denied(
+            'git -C apps/jarz_pos commit -F rel.txt -- a.py', tmp))
+        check("-F relative resolves against cwd", denied(
+            'git -C apps/jarz_pos commit -F gap.txt -- a.py', tmp))
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
 
     # --- payload shape ----------------------------------------------------
     out = decide(backend + ' -m "fix: x" -- a.py')
