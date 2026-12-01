@@ -250,6 +250,9 @@ that deploy silently ships all of it.
 - Staging Shorebird patch auto-runs via CI on every `main` push touching `lib/**` or native files — verify it passed before dispatching production.
 - Production Shorebird patch is always manual: `gh workflow run firebase-app-distribution.yml --repo poparab/jarz_pos_mobile --ref main -f environment=production -f release_type=shorebird_patch -f release_notes="<what changed>"`. The user's request to commit/push/ship is sufficient authorization to also dispatch this.
 - Decision logic lives in `jarz_pos/scripts/release_router.ps1` + `classify_mobile_release.ps1`.
+- **Release APKs (POS and Studio) are arm64 only** (`--target-platform android-arm64`, since 2026-12-01):
+  POS ~46 MB, Studio ~33 MB instead of 121 / 81 MB. Both release workflows fail an APK that is not.
+  Never remove the flag or that check; details in the `flutter-release-ops` skill.
 
 ## Available tooling (synced from .github/)
 - **Skills** (`.claude/skills/`): `docker-erpnext-ops`, `erpnext-accounting`, `flutter-clean-architecture`, `frappe-doctype-patterns`, `offline-first-patterns`, `flutter-release-ops`.

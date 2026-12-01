@@ -143,6 +143,13 @@ re-publish because installed apps update themselves over the air.
 - `/home/ubuntu/pos-web` is not a git checkout; verify parity with uploaded artifact hashes such as `sha256sum web/main.dart.js`.
 - If `docker-compose` fails with `KeyError: 'ContainerConfig'`, remove stale containers matching `name=pos-web` before rebuilding the `pos-web` service.
 - Keep `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, and `SENTRY_DIST` aligned with the target environment and generated release metadata.
+- **Release APKs are arm64 only (since 2026-12-01).** Every staff phone runs `arm64-v8a`, so POS and Studio
+  release builds pass `--target-platform android-arm64`: POS ~46 MB (was 121 MB), Studio ~33 MB (was 81 MB).
+  It is already in `scripts/shorebird_android.ps1|.sh`, `scripts/build_release.sh|.bat` and both release
+  workflows, and a "Verify APK is arm64 only" step fails any release APK that carries `libapp.so` or
+  `libflutter.so` for another CPU type. Never remove the flag or that step, and never use `--split-per-abi`
+  (Shorebird refuses it). A new build path must pass the same flag. Debug/CI check builds may stay all-ABI.
+  Patches need no flag: Shorebird builds them for the architectures of the release they target.
 
 ## Local Build Commands
 
