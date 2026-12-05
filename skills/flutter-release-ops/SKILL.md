@@ -150,6 +150,14 @@ re-publish because installed apps update themselves over the air.
   `libflutter.so` for another CPU type. Never remove the flag or that step, and never use `--split-per-abi`
   (Shorebird refuses it). A new build path must pass the same flag. Debug/CI check builds may stay all-ABI.
   Patches need no flag: Shorebird builds them for the architectures of the release they target.
+- **Jarz Staff (third app, `lib/main_staff.dart`) releases independently of POS and Studio.** Flavors
+  `staffStaging` / `staffProduction` (`com.orderjarz.staff[.staging]`), Firebase group `staff`, secret
+  `STAFF_GOOGLE_SERVICES_JSON_BASE64`. Android: dispatch `staff-android-distribution.yml` (manual only, arm64,
+  verify step). Web: `deploy_web.ps1 -Environment <env> -App staff -Commit <sha>` -> `/staff/`, own `staff-web`
+  dir. Version = `staff_version.txt` (`--build-name`) + the staff workflow's run number; never `pubspec.yaml`.
+  Staff-only paths (`lib/main_staff.dart`, `lib/src/staff/**`, `test/staff/**`, `staff_version.txt`,
+  `android/app/src/staff*/**`) classify `none` for POS and are excluded from the POS Android Release trigger.
+  No Shorebird for Staff. Details: `.scratch/staff_app/NOTES_E.md`.
 
 ## Local Build Commands
 
