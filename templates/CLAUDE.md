@@ -253,6 +253,16 @@ that deploy silently ships all of it.
 - **Release APKs (POS and Studio) are arm64 only** (`--target-platform android-arm64`, since 2026-12-01):
   POS ~46 MB, Studio ~33 MB instead of 121 / 81 MB. Both release workflows fail an APK that is not.
   Never remove the flag or that check; details in the `flutter-release-ops` skill.
+- **Studio, Staff and Courier release like POS** (since 2026-12-10, topic `app-auto-release`):
+  a push to `main` on the app's paths releases **staging** by itself (`studio-android-distribution.yml`,
+  `staff-android-distribution.yml` in jarz_pos_mobile; `firebase-app-distribution.yml` in
+  jarz_courier_mobile) — a Shorebird patch when the change is Dart-only and a Shorebird base exists,
+  else a full APK (Shorebird release → Firebase → `/<app>/download/` → floor raised). **Production** is
+  one dispatch per app, or `release_router.ps1 -Environment production -Apps studio,staff,courier`.
+  Never rename those workflow files: `run_number` is the Studio/Staff build number.
+  Force-update for these apps: they send `X-Jarz-App` + `X-Jarz-App-Build` (never `X-Jarz-Build`);
+  floors live in the `Jarz Mobile App Release` DocType, one row per app, raised only by CI via
+  `publish_android_release(app=...)`.
 
 ## Available tooling (synced from .github/)
 - **Skills** (`.claude/skills/`): `docker-erpnext-ops`, `erpnext-accounting`, `flutter-clean-architecture`, `frappe-doctype-patterns`, `offline-first-patterns`, `flutter-release-ops`.
