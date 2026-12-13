@@ -41,7 +41,7 @@ Use `docker-erpnext-ops` for container and bench behavior, and `flutter-release-
 - Do not publish a production Shorebird patch until the equivalent staging patch is verified.
 
 ## Safety Protocol
-1. Always confirm staging is stable before production.
+1. Production follows a green staging run automatically: staging is verified by the automatic gate (`release_router.ps1 -Environment both`, or the staging agent's verify result), not by a person. One approval per release (owner decision 2026-12-13): do not ask for a second go-ahead once the staging gate is green. Never deploy production if the staging gate failed or did not run.
 2. Always ensure the intended commits are already on GitHub — **verify only, never commit or push.** Git is owned by the orchestrator. Never run `git commit`, `git push`, `git add`, or any history-mutating git command; pushing to `main` from a subagent trips the security layer and stalls the pipeline.
 3. **Refuse to deploy a dirty worktree.** Run `git status --porcelain` in every repo you are about to deploy; if it reports anything, **STOP and report** rather than build. Several Claude chats share one checkout per repo, and `deploy_web.ps1` compiles the *working tree* while stamping `release-metadata.json` with `HEAD` — so uncommitted work would ship to production under a commit that does not contain it. `deploy_web.ps1` enforces this and throws unless `-AllowDirty` is passed; never pass `-AllowDirty` on your own initiative.
 4. Always take the documented production backup path before destructive release work.

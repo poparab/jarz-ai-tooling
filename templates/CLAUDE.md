@@ -241,7 +241,14 @@ becomes the release chat for that run, and the lock keeps it from colliding with
 steps below are what the release chat performs when the user asks to ship. Following them from
 a topic chat is the failure this workspace keeps hitting: `main` holds several chats' work, so
 that deploy silently ships all of it.
-- Backend/Frappe/Woo/Python/DocType change → after commit/push: `deploy-to-staging` → verify → `deploy-to-production` → verify. If a production gate blocks, stop at the gate and say production is pending.
+- **One approval per release** (owner decision, 2026-12-13). Show the combined plan
+  (`release_router.ps1 -Environment both -PlanOnly`), get ONE go-ahead, then run
+  `release_router.ps1 -Environment both`: it deploys staging, runs the automatic staging gate
+  (verify_remote + HTTP smoke) and continues to production in the same run. Do **not** stop for a
+  second production approval, and do not wait for anyone to look at staging — nobody does; staging is
+  an automatic rehearsal (migrate against a prod-data clone) and its gate is the only check. If the
+  gate fails, production is NOT deployed: report it and stop. Never weaken the gate to get through.
+- Backend/Frappe/Woo/Python/DocType change → after commit/push: `release_router.ps1 -Environment both` (or `deploy-to-staging` → gate → `deploy-to-production` in one go). If a production gate blocks, stop at the gate and say production is pending.
 - Flutter/mobile change → classify, then **always run a Shorebird patch for both staging AND production**:
   - **`full_apk`** (native/plugin/permission/assets/env/`pubspec`/`shorebird.yaml` changes) → Firebase App Distribution build **+** Shorebird patch for both envs
   - **`shorebird_patch`** (Dart-only `lib/**`) → Shorebird patch for both envs only (no Firebase build)

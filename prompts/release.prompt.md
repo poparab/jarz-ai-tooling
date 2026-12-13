@@ -10,7 +10,7 @@ production. Use the `flutter-release-ops` skill for Android workflow details and
 `docker-erpnext-ops` for backend/web deploy behavior.
 
 ## Environment
-<!-- staging OR production. Production is gated and requires explicit confirmation. -->
+<!-- both (default: staging rehearsal + automatic gate + production, ONE approval) OR staging OR production. -->
 {{ ENVIRONMENT }}
 
 ## Release Type
@@ -32,7 +32,8 @@ production. Use the `flutter-release-ops` skill for Android workflow details and
    whatever `origin/main` has become. If a peer session is still mid-topic, its
    unpushed work is simply not in this release; say so.
 1. Confirm the intended commit is pushed to `main` and matches the release target.
-2. Start from `jarz_pos/scripts/release_router.ps1 -Environment <env> -PlanOnly` unless the user explicitly asked to execute immediately.
+2. Show the combined plan once: `jarz_pos/scripts/release_router.ps1 -Environment both -PlanOnly`, and ask for **one** approval (owner decision 2026-12-13). If the user already said "ship"/"release" with the pins, that is the approval.
 3. Reconcile the requested mobile release type with `scripts/classify_mobile_release.ps1`.
-4. Execute `jarz_pos/scripts/release_router.ps1 -Environment <env>` as the default path. For production mobile rollout, add `-IncludeFirebase` and the explicit `-MobileReleaseType`.
-5. Run `server-config/verify_remote.ps1 -Environment <env>` after release work completes, and report backend, web, Android, and verification outcomes separately.
+4. Execute `jarz_pos/scripts/release_router.ps1 -Environment both` (in the background: it can exceed 10 min). It deploys staging, runs the automatic staging gate, and goes on to production with no second approval. Nobody reviews staging by hand; do not pause for it. For production mobile rollout, add `-IncludeFirebase` and the explicit `-MobileReleaseType`.
+5. If the staging gate fails, production was NOT deployed: report the failing check and stop. Never weaken or skip the gate.
+6. Report backend, web, Android, gate and verification outcomes separately, and the phase timings from `C:\ERPNext\.scratch\release-timing\releases.jsonl`.
