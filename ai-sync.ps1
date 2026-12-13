@@ -73,6 +73,12 @@ $AgentTools = @{
 }
 $DefaultTools = 'Read, Grep, Glob'
 
+# Claude model per subagent. Without a `model:` line a subagent inherits the main
+# thread's model (Opus), which is how domain agents ran on Opus by accident
+# (usage audit 2026-12-13). Default every agent to Sonnet; list exceptions here.
+$AgentModels = @{}
+$DefaultModel = 'sonnet'
+
 # Agents NOT emitted as Claude subagents: the main thread IS the @jarz orchestrator
 # (routing lives in CLAUDE.md). jarz stays in .github/ for Copilot.
 $ClaudeAgentExclude = @('jarz')
@@ -152,7 +158,8 @@ function Sync-Agents {
         $doc  = Parse-Doc (Read-Text $f.FullName)
         $tools = if ($AgentTools.ContainsKey($name)) { $AgentTools[$name] } else { $DefaultTools }
         $desc = if ($doc.Desc) { $doc.Desc } else { "`"Jarz POS $name agent`"" }
-        $fm = "---`nname: $name`ndescription: $desc`ntools: $tools`n---`n"
+        $model = if ($AgentModels.ContainsKey($name)) { $AgentModels[$name] } else { $DefaultModel }
+        $fm = "---`nname: $name`ndescription: $desc`ntools: $tools`nmodel: $model`n---`n"
         Write-Target (Join-Path $agentsDst "$name.md") ($fm + $doc.Body)
     }
 }
